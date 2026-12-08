@@ -74,8 +74,34 @@ function cardPng(card,id) {
 function section(title, content) {
   const s=node("section",undefined,"fieldbox");s.append(node("h4",title),content);detail.append(s);
 }
+function resultText(r) {
+  const p=r.prediction;
+  if (!p) return r.rawOutput ? "归档输出未能解析" : "仅收录输入资料";
+  if (r.model==="M01" && p.completions?.length) {
+    return p.completions.map(c=>c.field+" → "+c.value+(c.evidence_source?"（依据 "+c.evidence_source+"）":"")).join("；");
+  }
+  if (r.model==="M02" && typeof p.has_conflict==="boolean") {
+    return (p.has_conflict?"模型识别出冲突":"模型判断无冲突")+(r.reference && typeof r.reference.has_conflict==="boolean"? " · 参考标注"+(r.reference.has_conflict?"有冲突":"无冲突"):"");
+  }
+  if (r.model==="M03" && p.recommendations) return "推荐 "+p.recommendations.length+" 项 · "+p.recommendations.map(c=>c.field).join("、");
+  return "已收录模型输出";
+}
+function readable(model,p) {
+  const view=node("div");
+  if(model==="M03" && Array.isArray(p.recommendations)) {
+    view.append(table(p.recommendations.map((c,i)=>({"次序":i+1,"字段":c.field,"值":c.value,"来源":c.source}))));
+  } else if(model==="M01" && p.completions?.length) {
+    view.append(table(p.completions.map(c=>({"登记编号":c.record_id,"缺失字段":c.field,"补入值":c.value,"证据来源":c.evidence_source}))));
+  } else if (model==="M02" && typeof p.has_conflict==="boolean") {
+    view.append(node("p",p.has_conflict?"有冲突":"无冲突","txt"));
+    if(p.conflicts?.length) view.append(table(p.conflicts.map(c=>({"登记编号":c.record_id,"字段":c.field,"各来源值":Object.entries(c.candidates||{}).map(([k,v])=>k+" "+v).join(" / ")}))));
+  } else {view.append(pairs(p));}
+  const raw=node("details");raw.append(node("summary","完整 JSON"),node("pre",clean(p)));view.append(raw);return view;
+}
 function showRecord(r) {
   detail.replaceChildren(node("h3",r.title||label(r.model)),node("div",[r.id,r.stage,label(r.model),r.status,r.purpose].filter(Boolean).join(" · "),"meta"));
+  const strip=node("div",undefined,"preview");strip.append(node("span","结果摘要"),node("b",resultText(r)));
+  const jump=node("button","查看模型结果");jump.onclick=()=>{const target=$("outputSection");target.focus({preventScroll:true});target.scrollIntoView({block:"start"});};strip.append(jump);detail.append(strip);
   section("S1　结构化登记表",table(r.rows||[])); section("S2　文字摘要",node("p",r.text||"未记录摘要。","txt"));
   const source=node("div");
   if (r.cardImage || r.card && Object.keys(r.card).length) {
@@ -88,9 +114,10 @@ function showRecord(r) {
     if(!r.cardImage) source.append(node("small","图卡按归档输入字段重排，展示样本已作脱敏编码处理。","muted"));
   } else source.append(node("p","该条目未归档可展示的图卡。","muted"));
   section("S3　图像资料卡",source);
-  section("模型输出",r.prediction!=null ? pairs(r.prediction) : node("p",r.rawOutput?"请查看模型原始输出。":"该样本没有归档推理输出。","muted"));
+  section("模型输出",r.prediction!=null ? readable(r.model,r.prediction) : node("p",r.rawOutput?"请查看模型原始输出。":"该样本没有归档推理输出。","muted"));
+  detail.lastElementChild.id="outputSection";detail.lastElementChild.tabIndex=-1;
   if(r.rawOutput) {const disclosure=node("details");disclosure.append(node("summary","模型原始输出"),node("pre",clean(r.rawOutput)));detail.append(disclosure);}
-  section("参考答案",r.reference!=null?pairs(r.reference):node("p","该条目没有公开参考答案。","muted"));
+  section("参考答案",r.reference!=null?readable(r.model,r.reference):node("p","该条目没有公开参考答案。","muted"));
   if(r.comparison!=null) section("结果核对",pairs(r.comparison));
   if(r.confidence!=null) section("置信度记录",pairs(r.confidence));
   if(Number.isFinite(r.seconds))section("归档推理耗时",node("p",r.seconds+" 秒","muted"));
@@ -129,7 +156,7 @@ function renderList() {
 function filter(prefer="") {
   const q=$("query").value.trim().toLowerCase();
   filtered=index.filter(row=>
-    (!$("stage").value||row[1]===$("stage").value)&&(!$("model").value||row[2]===$("model").value)&&(!$("status").value||row[3]===$("status").value)&&
+    (!$("stage").value||row[1]===$("stage").value)&&(!$("model").value||row[2]===$("model").value)&&(!$("status").value||($("status").value==="__archived"?row[3]!=="仅输入":row[3]===$("status").value))&&
     (!q||[row[0],row[1],row[2],modelNames[row[2]],row[3],row[4]].join(" ").toLowerCase().includes(q)));
   const position=prefer?filtered.findIndex(row=>row[0]===prefer):-1;
   page=position<0?0:Math.floor(position/size);renderList();choose(filtered[position<0?0:position]);
@@ -139,6 +166,8 @@ function fromUrl() {
   ["stage","model","status"].forEach(k=>{$(k).value=params.get(k)||"";if($(k).selectedIndex===-1)$(k).value="";});
   filter(params.get("id"));
 }
+$("archived").onclick=()=>{ $("status").value="__archived";filter(); };
+$("misses").onclick=()=>{ $("filters").reset();$("status").value="漏报";filter(); };
 $("filters").onsubmit=e=>e.preventDefault();
 ["stage","model","status"].forEach(k=>$(k).onchange=()=>filter());$("query").oninput=()=>filter();
 $("clear").onclick=()=>{$("filters").reset();filter();};
@@ -151,5 +180,6 @@ json("catalog/index.json").then(data=>{
   [["stage",1],["model",2],["status",3]].forEach(([key,col])=>{
     [...new Set(index.map(row=>row[col]))].forEach(v=>$(key).add(new Option(key==="model"?label(v):v,v)));
   });
+  $("status").add(new Option("有归档输出","__archived"));
   fromUrl();
 }).catch(()=>{$("count").textContent="索引读取失败";detail.replaceChildren(node("p","数据索引暂时无法读取，请刷新后重试。"));});
