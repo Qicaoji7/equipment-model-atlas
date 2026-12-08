@@ -77,3 +77,4 @@ document.querySelectorAll('[data-model]').forEach(b=>b.onclick=()=>selectCase(sa
 document.querySelectorAll('[data-src]').forEach(b=>b.onclick=()=>{source=b.dataset.src;renderSource()});
 byId('pick').onchange=e=>selectCase(e.target.value);
 selectCase(samples[0].id);
+document.querySelectorAll('[data-model]').forEach(b=>{b.disabled=false});
